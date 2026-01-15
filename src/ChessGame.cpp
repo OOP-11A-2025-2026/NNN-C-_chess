@@ -1,4 +1,5 @@
 #include "../include/ChessGame.h"
+#include "../include/MoveValidator.h"
 #include <iostream>
 #include <sstream>
 #include <cctype>
@@ -12,7 +13,10 @@ ChessGame::ChessGame()
       blackQueensideCastle(true),
       enPassantSquare(std::nullopt),
       status(GameStatus::ACTIVE),
-      drawOffered(false) {
+      drawOffered(false),
+      botEnabled(false),
+      botPlaysBlack(true),
+      bot(nullptr) {
     initializeBoard();
 }
 
@@ -138,19 +142,13 @@ bool ChessGame::executeMoveFromCoordinates(const std::string& coordMove) {
         return false;
     }
     
+    // Validate move legality
+    if (!isMoveLegal(coordMove)) {
+        std::cout << "Illegal move: " << coordMove << "\n";
+        return false;
+    }
+    
     Piece movingPiece = board[fromRow][fromCol];
-    
-    if (isEmpty(movingPiece)) {
-        std::cout << "No piece at source square!\n";
-        return false;
-    }
-    
-    // Check if correct color is moving
-    if ((whiteTurn && !isWhitePiece(movingPiece)) || 
-        (!whiteTurn && !isBlackPiece(movingPiece))) {
-        std::cout << "Not your piece!\n";
-        return false;
-    }
     
     // Clear en passant from previous turn
     std::optional<std::pair<int, int>> oldEnPassant = enPassantSquare;
@@ -337,6 +335,30 @@ std::string ChessGame::convertAlgebraicToCoordinate(const std::string& algebraic
     // Remove check/checkmate symbols
     if (!move.empty() && (move.back() == '+' || move.back() == '#')) {
         move.pop_back();
+    }
+    
+    // Check if already in coordinate notation (e.g., "e2e4" or "e7e8q")
+    if (move.length() >= 4 && move.length() <= 5) {
+        char fromFile = std::tolower(move[0]);
+        char fromRank = move[1];
+        char toFile = std::tolower(move[2]);
+        char toRank = move[3];
+        
+        if (fromFile >= 'a' && fromFile <= 'h' &&
+            fromRank >= '1' && fromRank <= '8' &&
+            toFile >= 'a' && toFile <= 'h' &&
+            toRank >= '1' && toRank <= '8') {
+            // It's already coordinate notation, return as-is (lowercase)
+            std::string result;
+            result += fromFile;
+            result += fromRank;
+            result += toFile;
+            result += toRank;
+            if (move.length() == 5) {
+                result += std::tolower(move[4]);
+            }
+            return result;
+        }
     }
     
     // Handle castling
@@ -537,4 +559,120 @@ bool ChessGame::loadFromPGN(const std::string& filename) {
 bool ChessGame::saveToPGN(const std::string& filename) const {
     std::cout << "PGN saving not implemented yet.\n";
     return false;
+}
+
+// ---- Validation Methods ----
+
+bool ChessGame::isMoveLegal(const std::string& move) const {
+    return MoveValidator::isLegalMove(board, move, whiteTurn,
+                                      whiteKingsideCastle, whiteQueensideCastle,
+                                      blackKingsideCastle, blackQueensideCastle,
+                                      enPassantSquare);
+}
+
+bool ChessGame::isSquareUnderAttack(int row, int col, bool byWhite) const {
+    return MoveValidator::isSquareUnderAttack(board, row, col, byWhite);
+}
+
+bool ChessGame::isInCheck(bool isWhite) const {
+    return MoveValidator::isKingInCheckOnBoard(board, isWhite);
+}
+
+bool ChessGame::isCheckmate(bool isWhite) const {
+    // If not in check, can't be checkmate
+    if (!isInCheck(isWhite)) {
+        return false;
+    }
+    
+    // If in check and no legal moves, it's checkmate
+    // Temporarily pretend it's the checked side's turn
+    std::vector<std::string> moves = MoveValidator::getAllLegalMoves(
+        board, isWhite,
+        whiteKingsideCastle, whiteQueensideCastle,
+        blackKingsideCastle, blackQueensideCastle,
+        enPassantSquare
+    );
+    
+    return moves.empty();
+}
+
+bool ChessGame::isStalemate() const {
+    // If in check, not stalemate
+    if (isInCheck(whiteTurn)) {
+        return false;
+    }
+    
+    // If no legal moves and not in check, it's stalemate
+    std::vector<std::string> moves = getAllLegalMoves();
+    return moves.empty();
+}
+
+std::vector<std::string> ChessGame::getAllLegalMoves() const {
+    return MoveValidator::getAllLegalMoves(
+        board, whiteTurn,
+        whiteKingsideCastle, whiteQueensideCastle,
+        blackKingsideCastle, blackQueensideCastle,
+        enPassantSquare
+    );
+}
+
+// ---- Bot Integration ----
+
+void ChessGame::enableBot(bool forBlack, int difficulty) {
+    botEnabled = true;
+    botPlaysBlack = forBlack;
+    bot = std::make_unique<ChessBot>(difficulty);
+    std::cout << "Bot enabled (playing " << (forBlack ? "Black" : "White") 
+              << ", difficulty " << difficulty << ")\n";
+}
+
+void ChessGame::disableBot() {
+    botEnabled = false;
+    bot.reset();
+    std::cout << "Bot disabled.\n";
+}
+
+std::string ChessGame::getBotMove() {
+    if (!bot) {
+        return "";
+    }
+    
+    return bot->getBestMove(board, whiteTurn,
+                           whiteKingsideCastle, whiteQueensideCastle,
+                           blackKingsideCastle, blackQueensideCastle,
+                           enPassantSquare);
+}
+
+void ChessGame::makeBotMoveIfNeeded() {
+    if (!botEnabled || !bot) {
+        return;
+    }
+    
+    // Check if it's the bot's turn
+    bool isBotTurn = (botPlaysBlack && !whiteTurn) || (!botPlaysBlack && whiteTurn);
+    
+    if (!isBotTurn) {
+        return;
+    }
+    
+    std::string move = getBotMove();
+    
+    if (move.empty()) {
+        // No legal moves - game should be over
+        return;
+    }
+    
+    std::cout << "Bot plays: " << move << "\n";
+    executeMoveFromCoordinates(move);
+    
+    // Check for checkmate/stalemate after bot move
+    if (isCheckmate(whiteTurn)) {
+        status = whiteTurn ? GameStatus::BLACK_WINS : GameStatus::WHITE_WINS;
+        std::cout << "Checkmate! " << getStatusString() << "\n";
+    } else if (isStalemate()) {
+        status = GameStatus::DRAW;
+        std::cout << "Stalemate! Game is a draw.\n";
+    } else if (isInCheck(whiteTurn)) {
+        std::cout << "Check!\n";
+    }
 }

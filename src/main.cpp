@@ -11,6 +11,8 @@ void printHelp() {
     std::cout << "  resign      - Resign the game\n";
     std::cout << "  draw        - Offer a draw\n";
     std::cout << "  acceptdraw  - Accept a draw offer\n";
+    std::cout << "  bot <1-10>  - Enable bot with difficulty 1-10 (default: 5)\n";
+    std::cout << "  nobot       - Disable bot\n";
     std::cout << "  save <file> - Save game to PGN (not implemented)\n";
     std::cout << "  load <file> - Load game from PGN (not implemented)\n";
     std::cout << "  help        - Show this help message\n";
@@ -44,11 +46,71 @@ std::string toLower(const std::string& str) {
     return result;
 }
 
+void setupGameMode(ChessGame& game) {
+    std::cout << "\n╔═══════════════════════════════════════╗\n";
+    std::cout << "║         SELECT GAME MODE              ║\n";
+    std::cout << "╠═══════════════════════════════════════╣\n";
+    std::cout << "║  1. Play against the Bot              ║\n";
+    std::cout << "║  2. Play against another Human        ║\n";
+    std::cout << "╚═══════════════════════════════════════╝\n";
+    std::cout << "\nEnter choice (1 or 2): ";
+    
+    std::string choice;
+    std::getline(std::cin, choice);
+    
+    if (choice == "1") {
+        std::cout << "\nSelect bot difficulty (1-10, default 5): ";
+        std::string diffStr;
+        std::getline(std::cin, diffStr);
+        
+        int difficulty = 5;
+        if (!diffStr.empty()) {
+            try {
+                difficulty = std::stoi(diffStr);
+                if (difficulty < 1) difficulty = 1;
+                if (difficulty > 10) difficulty = 10;
+            } catch (...) {
+                difficulty = 5;
+            }
+        }
+        
+        std::cout << "\nDo you want to play as White or Black? (w/b, default w): ";
+        std::string colorChoice;
+        std::getline(std::cin, colorChoice);
+        
+        bool botPlaysBlack = true;
+        if (!colorChoice.empty() && (colorChoice[0] == 'b' || colorChoice[0] == 'B')) {
+            botPlaysBlack = false;  // Bot plays White, human plays Black
+        }
+        
+        game.enableBot(botPlaysBlack, difficulty);
+        
+        if (botPlaysBlack) {
+            std::cout << "\nYou are playing as White. Bot plays Black (difficulty " << difficulty << ").\n";
+        } else {
+            std::cout << "\nYou are playing as Black. Bot plays White (difficulty " << difficulty << ").\n";
+        }
+    } else {
+        std::cout << "\nTwo-player mode selected. White moves first.\n";
+    }
+}
+
 int main() {
     ChessGame game;
     
     printWelcome();
+    setupGameMode(game);
+    
+    std::cout << "\n";
     game.displayBoard();
+    
+    // If bot plays White, it moves first
+    if (game.doesBotPlayWhite()) {
+        game.makeBotMoveIfNeeded();
+        if (game.getStatus() == GameStatus::ACTIVE) {
+            game.displayBoard();
+        }
+    }
     
     std::string input;
     
@@ -106,10 +168,46 @@ int main() {
             }
         } else if (lowerCmd == "display" || lowerCmd == "show" || lowerCmd == "board") {
             game.displayBoard();
+        } else if (lowerCmd == "bot") {
+            int difficulty = 5;
+            if (!arg.empty()) {
+                try {
+                    difficulty = std::stoi(arg);
+                } catch (...) {
+                    difficulty = 5;
+                }
+            }
+            game.enableBot(true, difficulty);  // Bot plays black by default
+        } else if (lowerCmd == "nobot") {
+            game.disableBot();
         } else {
             // Try to make a move
             if (game.makeMove(input)) {
                 game.displayBoard();
+                
+                // Check for checkmate/stalemate after player move
+                if (game.isCheckmate(game.isWhiteTurn())) {
+                    if (game.isWhiteTurn()) {
+                        std::cout << "Checkmate! Black wins!\n";
+                    } else {
+                        std::cout << "Checkmate! White wins!\n";
+                    }
+                    break;
+                } else if (game.isStalemate()) {
+                    std::cout << "Stalemate! Game is a draw.\n";
+                    break;
+                } else if (game.isInCheck(game.isWhiteTurn())) {
+                    std::cout << "Check!\n";
+                }
+                
+                // Bot makes a move if enabled
+                game.makeBotMoveIfNeeded();
+                if (game.getStatus() != GameStatus::ACTIVE) {
+                    break;
+                }
+                if (game.isBotEnabled()) {
+                    game.displayBoard();
+                }
             } else {
                 std::cout << "Invalid move. Type 'help' for assistance.\n";
             }
