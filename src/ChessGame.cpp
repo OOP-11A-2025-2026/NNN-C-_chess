@@ -60,6 +60,7 @@ void ChessGame::initializeBoard() {
 }
 
 void ChessGame::displayBoard() const {
+    std::cout << "\n    a   b   c   d   e   f   g   h";
     std::cout << "\n  ╔═══╦═══╦═══╦═══╦═══╦═══╦═══╦═══╗\n";
     
     // Display from rank 8 to rank 1 (row 7 to row 0)
@@ -130,7 +131,22 @@ bool ChessGame::makeMove(const std::string& algebraicMove) {
         return false;
     }
     
-    return executeMoveFromCoordinates(coordMove);
+    if (!executeMoveFromCoordinates(coordMove)) {
+        return false;
+    }
+    
+    // Check for game end after move
+    if (isCheckmate(whiteTurn)) {
+        status = whiteTurn ? GameStatus::BLACK_WINS : GameStatus::WHITE_WINS;
+        std::cout << "Checkmate! " << getStatusString() << "\n";
+    } else if (isStalemate()) {
+        status = GameStatus::DRAW;
+        std::cout << "Stalemate! Game is a draw.\n";
+    } else if (isInCheck(whiteTurn)) {
+        std::cout << "Check!\n";
+    }
+    
+    return true;
 }
 
 bool ChessGame::executeMoveFromCoordinates(const std::string& coordMove) {

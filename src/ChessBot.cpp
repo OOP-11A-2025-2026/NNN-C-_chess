@@ -35,8 +35,8 @@ std::string ChessBot::getBestMove(const Piece board[8][8],
     }
     
     // Higher difficulty: Minimax with increasing depth
-    // diff 2 => depth 2, diff 10 => depth 6
-    int depth = difficulty / 2 + 1;
+    // diff 2 => depth 2, diff 10 => depth 4 (capped)
+    int depth = std::min(difficulty / 2 + 1, 4);
     
     std::string bestMove;
     int bestScore = std::numeric_limits<int>::min();
@@ -328,9 +328,11 @@ void ChessBot::simulateMove(Piece board[8][8], const std::string& move,
     
     // Handle en passant capture
     if ((piece == Piece::WHITE_PAWN || piece == Piece::BLACK_PAWN) &&
-        board[toRow][toCol] == Piece::EMPTY && fromCol != toCol) {
+        enPassantSquare.has_value() &&
+        toRow == enPassantSquare->first && toCol == enPassantSquare->second) {
         // En passant - remove captured pawn
-        board[fromRow][toCol] = Piece::EMPTY;
+        int capturedRow = (piece == Piece::WHITE_PAWN) ? toRow - 1 : toRow + 1;
+        board[capturedRow][toCol] = Piece::EMPTY;
     }
     
     // Make the move
