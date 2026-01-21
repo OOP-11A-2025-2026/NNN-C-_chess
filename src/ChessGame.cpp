@@ -7,6 +7,7 @@
 #include <fstream>
 #include <ctime>
 #include <iomanip>
+#include <map>
 
 ChessGame::ChessGame() 
     : whiteTurn(true), 
@@ -465,29 +466,19 @@ std::string ChessGame::convertAlgebraicToCoordinate(const std::string& algebraic
                     if (sourceFile != '\0' && fileToCol(sourceFile) != col) continue;
                     if (sourceRank != '\0' && rankToRow(sourceRank) != row) continue;
                     
-                    // Simple check: could this piece theoretically reach destination?
-                    // (not checking legality, just basic piece movement)
-                    bool couldMove = false;
-                    
-                    if (foundPiece == Piece::WHITE_KNIGHT || foundPiece == Piece::BLACK_KNIGHT) {
-                        int dr = abs(row - destRow);
-                        int dc = abs(col - destCol);
-                        couldMove = (dr == 2 && dc == 1) || (dr == 1 && dc == 2);
-                    } else {
-                        // For simplicity, assume other pieces can reach if not blocked by obvious rules
-                        couldMove = true;
+                    // Build potential move and check if it's legal
+                    std::string potentialMove = "";
+                    potentialMove += colToFile(col);
+                    potentialMove += rowToRank(row);
+                    potentialMove += destFile;
+                    potentialMove += destRank;
+                    if (promotion != '\0') {
+                        potentialMove += tolower(promotion);
                     }
                     
-                    if (couldMove) {
-                        std::string result = "";
-                        result += colToFile(col);
-                        result += rowToRank(row);
-                        result += destFile;
-                        result += destRank;
-                        if (promotion != '\0') {
-                            result += tolower(promotion);
-                        }
-                        return result;
+                    // Check if this move is actually legal
+                    if (isMoveLegal(potentialMove)) {
+                        return potentialMove;
                     }
                 }
             }
@@ -504,39 +495,19 @@ std::string ChessGame::convertAlgebraicToCoordinate(const std::string& algebraic
                 if (sourceFile != '\0' && fileToCol(sourceFile) != col) continue;
                 if (sourceRank != '\0' && rankToRow(sourceRank) != row) continue;
                 
-                // Check if this pawn could move to destination
-                bool couldMove = false;
-                
-                if (whiteTurn) {
-                    // White pawn moves up
-                    if (col == destCol && row + 1 == destRow && !isCapture) {
-                        couldMove = true;
-                    } else if (col == destCol && row == 1 && destRow == 3 && !isCapture) {
-                        couldMove = true;
-                    } else if (abs(col - destCol) == 1 && row + 1 == destRow && isCapture) {
-                        couldMove = true;
-                    }
-                } else {
-                    // Black pawn moves down
-                    if (col == destCol && row - 1 == destRow && !isCapture) {
-                        couldMove = true;
-                    } else if (col == destCol && row == 6 && destRow == 4 && !isCapture) {
-                        couldMove = true;
-                    } else if (abs(col - destCol) == 1 && row - 1 == destRow && isCapture) {
-                        couldMove = true;
-                    }
+                // Build potential move and check if it's legal
+                std::string potentialMove = "";
+                potentialMove += colToFile(col);
+                potentialMove += rowToRank(row);
+                potentialMove += destFile;
+                potentialMove += destRank;
+                if (promotion != '\0') {
+                    potentialMove += tolower(promotion);
                 }
                 
-                if (couldMove) {
-                    std::string result = "";
-                    result += colToFile(col);
-                    result += rowToRank(row);
-                    result += destFile;
-                    result += destRank;
-                    if (promotion != '\0') {
-                        result += tolower(promotion);
-                    }
-                    return result;
+                // Check if this move is actually legal
+                if (isMoveLegal(potentialMove)) {
+                    return potentialMove;
                 }
             }
         }
