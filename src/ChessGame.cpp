@@ -4,6 +4,9 @@
 #include <sstream>
 #include <cctype>
 #include <algorithm>
+#include <fstream>
+#include <ctime>
+#include <iomanip>
 
 ChessGame::ChessGame() 
     : whiteTurn(true), 
@@ -568,13 +571,178 @@ Piece ChessGame::findPiece(char pieceChar, int destRow, int destCol,
 }
 
 bool ChessGame::loadFromPGN(const std::string& filename) {
-    std::cout << "PGN loading not implemented yet.\n";
-    return false;
+    std::ifstream in(filename);
+    if (!in) {
+        std::cout << "Failed to open PGN file: " << filename << "\n";
+        return false;
+    }
+
+    // Reset game state
+    initializeBoard();
+    whiteTurn = true;
+    whiteKingsideCastle = whiteQueensideCastle = true;
+    blackKingsideCastle = blackQueensideCastle = true;
+    enPassantSquare = std::nullopt;
+    status = GameStatus::ACTIVE;
+    moveHistory.clear();
+    drawOffered = false;
+
+    // Read entire file into a string
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+
+    // Extract tag pairs and movetext
+    std::istringstream sin(content);
+    std::string line;
+    std::map<std::string, std::string> tags;
+    std::string movetext;
+
+    while (std::getline(sin, line)) {
+        // Trim leading spaces
+        size_t firstNon = line.find_first_not_of(" \t\r\n");
+        if (firstNon == std::string::npos) continue;
+        line = line.substr(firstNon);
+
+        if (!line.empty() && line[0] == '[') {
+            // Tag line: [Tag "value"]
+            size_t tagEnd = line.find(' ', 1);
+            size_t valueStart = line.find('"');
+            size_t valueEnd = line.rfind('"');
+            if (tagEnd != std::string::npos && valueStart != std::string::npos && valueEnd != std::string::npos && valueEnd > valueStart) {
+                std::string tag = line.substr(1, tagEnd - 1);
+                std::string value = line.substr(valueStart + 1, valueEnd - valueStart - 1);
+                tags[tag] = value;
+            }
+        } else {
+            // Accumulate movetext lines
+            movetext += line + ' ';
+        }
+    }
+
+    // Remove comments { ... } and ; rest-of-line comments
+    std::string clean = "";
+    bool inBrace = false;
+    bool inParen = false;
+    for (size_t i = 0; i < movetext.size(); ++i) {
+        char c = movetext[i];
+        if (c == '{') { inBrace = true; continue; }
+        if (c == '}') { inBrace = false; continue; }
+        if (inBrace) continue;
+
+        if (c == ';') {
+            // skip until end of line
+            while (i < movetext.size() && movetext[i] != '\n') ++i;
+            continue;
+        }
+
+        if (c == '(') { inParen = true; continue; }
+        if (c == ')') { inParen = false; continue; }
+        if (inParen) continue;
+
+        clean.push_back(c);
+    }
+
+    // Tokenize by whitespace
+    std::istringstream tokens(clean);
+    std::string tok;
+    std::vector<std::string> moves;
+    std::string resultToken = "*";
+
+    while (tokens >> tok) {
+        // Remove move numbers like "1." or "1..."
+        bool isMoveNumber = false;
+        if (!tok.empty() && std::isdigit(tok[0])) {
+            // If token ends with '.' it's a move number
+            if (tok.find('.') != std::string::npos) {
+                isMoveNumber = true;
+            }
+        }
+        if (isMoveNumber) continue;
+
+        // Strip annotation symbols and NAGs (e.g., !, ?, +, #, $n)
+        // Keep castling and promotion '=' intact
+        std::string cleanTok;
+        for (size_t i = 0; i < tok.size(); ++i) {
+            if (tok[i] == '!' || tok[i] == '?' ) continue;
+            if (tok[i] == '$') break; // skip NAG and everything after in this token
+            // keep '+' and '#' because convertAlgebraicToCoordinate strips them
+            if (tok[i] == '+' || tok[i] == '#') continue; // they are not needed
+            cleanTok.push_back(tok[i]);
+        }
+
+        if (cleanTok == "1-0" || cleanTok == "0-1" || cleanTok == "1/2-1/2" || cleanTok == "*") {
+            resultToken = cleanTok;
+            break; // end of movetext
+        }
+
+        // Some tokens may include trailing periods due to bad splits; remove trailing '.'
+        while (!cleanTok.empty() && cleanTok.back() == '.') cleanTok.pop_back();
+        if (cleanTok.empty()) continue;
+
+        moves.push_back(cleanTok);
+    }
+
+    // Replay moves
+    for (const auto &m : moves) {
+        // Use makeMove which expects SAN or coordinate; it handles both
+        if (!makeMove(m)) {
+            std::cout << "Failed to apply move from PGN: " << m << "\n";
+            return false;
+        }
+    }
+
+    // Apply result if present
+    if (resultToken == "1-0") status = GameStatus::WHITE_WINS;
+    else if (resultToken == "0-1") status = GameStatus::BLACK_WINS;
+    else if (resultToken == "1/2-1/2") status = GameStatus::DRAW;
+
+    return true;
 }
 
 bool ChessGame::saveToPGN(const std::string& filename) const {
-    std::cout << "PGN saving not implemented yet.\n";
-    return false;
+    std::ofstream out(filename);
+    if (!out) {
+        std::cout << "Failed to open file for PGN saving: " << filename << "\n";
+        return false;
+    }
+
+    // Write header tags
+    out << "[Event \"Casual Game\"]\n";
+    out << "[Site \"Local\"]\n";
+
+    // Date in YYYY.MM.DD
+    std::time_t t = std::time(nullptr);
+    std::tm tm = *std::localtime(&t);
+    out << "[Date \"" << std::setfill('0') << (tm.tm_year + 1900) << "."
+        << std::setw(2) << (tm.tm_mon + 1) << "." << std::setw(2) << tm.tm_mday << "\"]\n";
+
+    out << "[Round \"1\"]\n";
+    out << "[White \"White\"]\n";
+    out << "[Black \"Black\"]\n";
+
+    std::string resultStr = "*";
+    if (status == GameStatus::WHITE_WINS) resultStr = "1-0";
+    else if (status == GameStatus::BLACK_WINS) resultStr = "0-1";
+    else if (status == GameStatus::DRAW) resultStr = "1/2-1/2";
+
+    out << "[Result \"" << resultStr << "\"]\n\n";
+
+    // Write moves from moveHistory in coordinate notation grouped by move numbers
+    // moveHistory contains coordinate moves (e.g., e2e4 or e7e8q)
+    for (size_t i = 0; i < moveHistory.size(); ++i) {
+        if (i % 2 == 0) {
+            out << (i/2 + 1) << ". ";
+        }
+        out << moveHistory[i];
+        if (i + 1 < moveHistory.size()) out << " ";
+        if (i % 2 == 1) out << "\n";
+    }
+
+    if (moveHistory.size() % 2 == 1) out << "\n";
+
+    out << resultStr << "\n";
+    out.close();
+    return true;
 }
 
 // ---- Validation Methods ----
