@@ -1,0 +1,32 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Build Chess",
+            "type": "shell",
+            "command": "make",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": ["$gcc"],
+            "detail": "Build using Makefile"
+        },
+        {
+            "label": "Build and Run Chess",
+            "type": "shell",
+            "command": "make && ./bin/chess",
+            "group": "build",
+            "problemMatcher": ["$gcc"],
+            "detail": "Build and run the chess game"
+        },
+        {
+            "label": "Clean",
+            "type": "shell",
+            "command": "make clean",
+            "group": "build",
+            "problemMatcher": [],
+            "detail": "Clean build artifacts"
+        }
+    ]
+}

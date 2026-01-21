@@ -2,10 +2,13 @@
 #define CHESSGAME_H
 
 #include "Piece.h"
+#include "MoveValidator.h"
+#include "ChessBot.h"
 #include <string>
 #include <vector>
 #include <optional>
 #include <utility>
+#include <memory>
 
 class ChessGame {
 public:
@@ -30,12 +33,24 @@ public:
     bool isWhiteTurn() const { return whiteTurn; }
     std::string getStatusString() const;
     
-    // Validation stubs (always return true/false)
-    bool isMoveLegal(const std::string& move) const { return true; }
-    bool isSquareUnderAttack(int row, int col, bool byWhite) const { return false; }
-    bool isInCheck(bool isWhite) const { return false; }
-    bool isCheckmate(bool isWhite) const { return false; }
-    bool isStalemate() const { return false; }
+    // Board access for external use
+    const Piece (*getBoard() const)[8] { return board; }
+    
+    // Validation methods (now properly implemented)
+    bool isMoveLegal(const std::string& move) const;
+    bool isSquareUnderAttack(int row, int col, bool byWhite) const;
+    bool isInCheck(bool isWhite) const;
+    bool isCheckmate(bool isWhite) const;
+    bool isStalemate() const;
+    std::vector<std::string> getAllLegalMoves() const;
+    
+    // Bot integration
+    void enableBot(bool forBlack = true, int difficulty = 5);
+    void disableBot();
+    bool isBotEnabled() const { return botEnabled; }
+    bool doesBotPlayWhite() const { return botEnabled && !botPlaysBlack; }
+    std::string getBotMove();
+    void makeBotMoveIfNeeded();
     
     // PGN stubs
     bool loadFromPGN(const std::string& filename);
@@ -59,6 +74,11 @@ private:
     GameStatus status;
     std::vector<std::string> moveHistory;
     bool drawOffered;
+    
+    // Bot
+    bool botEnabled;
+    bool botPlaysBlack;
+    std::unique_ptr<ChessBot> bot;
     
     // Helper methods
     void updateEnPassant(int fromRow, int fromCol, int toRow, int toCol);

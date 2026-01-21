@@ -1,8 +1,13 @@
 #include "../include/ChessGame.h"
+#include "../include/MoveValidator.h"
 #include <iostream>
 #include <sstream>
 #include <cctype>
 #include <algorithm>
+#include <fstream>
+#include <ctime>
+#include <iomanip>
+#include <map>
 
 ChessGame::ChessGame() 
     : whiteTurn(true), 
@@ -12,7 +17,10 @@ ChessGame::ChessGame()
       blackQueensideCastle(true),
       enPassantSquare(std::nullopt),
       status(GameStatus::ACTIVE),
-      drawOffered(false) {
+      drawOffered(false),
+      botEnabled(false),
+      botPlaysBlack(true),
+      bot(nullptr) {
     initializeBoard();
 }
 
@@ -56,6 +64,7 @@ void ChessGame::initializeBoard() {
 }
 
 void ChessGame::displayBoard() const {
+    std::cout << "\n    a   b   c   d   e   f   g   h";
     std::cout << "\n  ╔═══╦═══╦═══╦═══╦═══╦═══╦═══╦═══╗\n";
     
     // Display from rank 8 to rank 1 (row 7 to row 0)
@@ -126,7 +135,22 @@ bool ChessGame::makeMove(const std::string& algebraicMove) {
         return false;
     }
     
-    return executeMoveFromCoordinates(coordMove);
+    if (!executeMoveFromCoordinates(coordMove)) {
+        return false;
+    }
+    
+    // Check for game end after move
+    if (isCheckmate(whiteTurn)) {
+        status = whiteTurn ? GameStatus::BLACK_WINS : GameStatus::WHITE_WINS;
+        std::cout << "Checkmate! " << getStatusString() << "\n";
+    } else if (isStalemate()) {
+        status = GameStatus::DRAW;
+        std::cout << "Stalemate! Game is a draw.\n";
+    } else if (isInCheck(whiteTurn)) {
+        std::cout << "Check!\n";
+    }
+    
+    return true;
 }
 
 bool ChessGame::executeMoveFromCoordinates(const std::string& coordMove) {
@@ -138,19 +162,13 @@ bool ChessGame::executeMoveFromCoordinates(const std::string& coordMove) {
         return false;
     }
     
+    // Validate move legality
+    if (!isMoveLegal(coordMove)) {
+        std::cout << "Illegal move: " << coordMove << "\n";
+        return false;
+    }
+    
     Piece movingPiece = board[fromRow][fromCol];
-    
-    if (isEmpty(movingPiece)) {
-        std::cout << "No piece at source square!\n";
-        return false;
-    }
-    
-    // Check if correct color is moving
-    if ((whiteTurn && !isWhitePiece(movingPiece)) || 
-        (!whiteTurn && !isBlackPiece(movingPiece))) {
-        std::cout << "Not your piece!\n";
-        return false;
-    }
     
     // Clear en passant from previous turn
     std::optional<std::pair<int, int>> oldEnPassant = enPassantSquare;
@@ -339,6 +357,30 @@ std::string ChessGame::convertAlgebraicToCoordinate(const std::string& algebraic
         move.pop_back();
     }
     
+    // Check if already in coordinate notation (e.g., "e2e4" or "e7e8q")
+    if (move.length() >= 4 && move.length() <= 5) {
+        char fromFile = std::tolower(move[0]);
+        char fromRank = move[1];
+        char toFile = std::tolower(move[2]);
+        char toRank = move[3];
+        
+        if (fromFile >= 'a' && fromFile <= 'h' &&
+            fromRank >= '1' && fromRank <= '8' &&
+            toFile >= 'a' && toFile <= 'h' &&
+            toRank >= '1' && toRank <= '8') {
+            // It's already coordinate notation, return as-is (lowercase)
+            std::string result;
+            result += fromFile;
+            result += fromRank;
+            result += toFile;
+            result += toRank;
+            if (move.length() == 5) {
+                result += std::tolower(move[4]);
+            }
+            return result;
+        }
+    }
+    
     // Handle castling
     if (move == "O-O" || move == "0-0") {
         // Kingside castling
@@ -424,29 +466,19 @@ std::string ChessGame::convertAlgebraicToCoordinate(const std::string& algebraic
                     if (sourceFile != '\0' && fileToCol(sourceFile) != col) continue;
                     if (sourceRank != '\0' && rankToRow(sourceRank) != row) continue;
                     
-                    // Simple check: could this piece theoretically reach destination?
-                    // (not checking legality, just basic piece movement)
-                    bool couldMove = false;
-                    
-                    if (foundPiece == Piece::WHITE_KNIGHT || foundPiece == Piece::BLACK_KNIGHT) {
-                        int dr = abs(row - destRow);
-                        int dc = abs(col - destCol);
-                        couldMove = (dr == 2 && dc == 1) || (dr == 1 && dc == 2);
-                    } else {
-                        // For simplicity, assume other pieces can reach if not blocked by obvious rules
-                        couldMove = true;
+                    // Build potential move and check if it's legal
+                    std::string potentialMove = "";
+                    potentialMove += colToFile(col);
+                    potentialMove += rowToRank(row);
+                    potentialMove += destFile;
+                    potentialMove += destRank;
+                    if (promotion != '\0') {
+                        potentialMove += tolower(promotion);
                     }
                     
-                    if (couldMove) {
-                        std::string result = "";
-                        result += colToFile(col);
-                        result += rowToRank(row);
-                        result += destFile;
-                        result += destRank;
-                        if (promotion != '\0') {
-                            result += tolower(promotion);
-                        }
-                        return result;
+                    // Check if this move is actually legal
+                    if (isMoveLegal(potentialMove)) {
+                        return potentialMove;
                     }
                 }
             }
@@ -463,39 +495,19 @@ std::string ChessGame::convertAlgebraicToCoordinate(const std::string& algebraic
                 if (sourceFile != '\0' && fileToCol(sourceFile) != col) continue;
                 if (sourceRank != '\0' && rankToRow(sourceRank) != row) continue;
                 
-                // Check if this pawn could move to destination
-                bool couldMove = false;
-                
-                if (whiteTurn) {
-                    // White pawn moves up
-                    if (col == destCol && row + 1 == destRow && !isCapture) {
-                        couldMove = true;
-                    } else if (col == destCol && row == 1 && destRow == 3 && !isCapture) {
-                        couldMove = true;
-                    } else if (abs(col - destCol) == 1 && row + 1 == destRow && isCapture) {
-                        couldMove = true;
-                    }
-                } else {
-                    // Black pawn moves down
-                    if (col == destCol && row - 1 == destRow && !isCapture) {
-                        couldMove = true;
-                    } else if (col == destCol && row == 6 && destRow == 4 && !isCapture) {
-                        couldMove = true;
-                    } else if (abs(col - destCol) == 1 && row - 1 == destRow && isCapture) {
-                        couldMove = true;
-                    }
+                // Build potential move and check if it's legal
+                std::string potentialMove = "";
+                potentialMove += colToFile(col);
+                potentialMove += rowToRank(row);
+                potentialMove += destFile;
+                potentialMove += destRank;
+                if (promotion != '\0') {
+                    potentialMove += tolower(promotion);
                 }
                 
-                if (couldMove) {
-                    std::string result = "";
-                    result += colToFile(col);
-                    result += rowToRank(row);
-                    result += destFile;
-                    result += destRank;
-                    if (promotion != '\0') {
-                        result += tolower(promotion);
-                    }
-                    return result;
+                // Check if this move is actually legal
+                if (isMoveLegal(potentialMove)) {
+                    return potentialMove;
                 }
             }
         }
@@ -530,11 +542,292 @@ Piece ChessGame::findPiece(char pieceChar, int destRow, int destCol,
 }
 
 bool ChessGame::loadFromPGN(const std::string& filename) {
-    std::cout << "PGN loading not implemented yet.\n";
-    return false;
+    std::ifstream in(filename);
+    if (!in) {
+        std::cout << "Failed to open PGN file: " << filename << "\n";
+        return false;
+    }
+
+    // Reset game state
+    initializeBoard();
+    whiteTurn = true;
+    whiteKingsideCastle = whiteQueensideCastle = true;
+    blackKingsideCastle = blackQueensideCastle = true;
+    enPassantSquare = std::nullopt;
+    status = GameStatus::ACTIVE;
+    moveHistory.clear();
+    drawOffered = false;
+
+    // Read entire file into a string
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+
+    // Extract tag pairs and movetext
+    std::istringstream sin(content);
+    std::string line;
+    std::map<std::string, std::string> tags;
+    std::string movetext;
+
+    while (std::getline(sin, line)) {
+        // Trim leading spaces
+        size_t firstNon = line.find_first_not_of(" \t\r\n");
+        if (firstNon == std::string::npos) continue;
+        line = line.substr(firstNon);
+
+        if (!line.empty() && line[0] == '[') {
+            // Tag line: [Tag "value"]
+            size_t tagEnd = line.find(' ', 1);
+            size_t valueStart = line.find('"');
+            size_t valueEnd = line.rfind('"');
+            if (tagEnd != std::string::npos && valueStart != std::string::npos && valueEnd != std::string::npos && valueEnd > valueStart) {
+                std::string tag = line.substr(1, tagEnd - 1);
+                std::string value = line.substr(valueStart + 1, valueEnd - valueStart - 1);
+                tags[tag] = value;
+            }
+        } else {
+            // Accumulate movetext lines
+            movetext += line + ' ';
+        }
+    }
+
+    // Remove comments { ... } and ; rest-of-line comments
+    std::string clean = "";
+    bool inBrace = false;
+    bool inParen = false;
+    for (size_t i = 0; i < movetext.size(); ++i) {
+        char c = movetext[i];
+        if (c == '{') { inBrace = true; continue; }
+        if (c == '}') { inBrace = false; continue; }
+        if (inBrace) continue;
+
+        if (c == ';') {
+            // skip until end of line
+            while (i < movetext.size() && movetext[i] != '\n') ++i;
+            continue;
+        }
+
+        if (c == '(') { inParen = true; continue; }
+        if (c == ')') { inParen = false; continue; }
+        if (inParen) continue;
+
+        clean.push_back(c);
+    }
+
+    // Tokenize by whitespace
+    std::istringstream tokens(clean);
+    std::string tok;
+    std::vector<std::string> moves;
+    std::string resultToken = "*";
+
+    while (tokens >> tok) {
+        // Remove move numbers like "1." or "1..."
+        bool isMoveNumber = false;
+        if (!tok.empty() && std::isdigit(tok[0])) {
+            // If token ends with '.' it's a move number
+            if (tok.find('.') != std::string::npos) {
+                isMoveNumber = true;
+            }
+        }
+        if (isMoveNumber) continue;
+
+        // Strip annotation symbols and NAGs (e.g., !, ?, +, #, $n)
+        // Keep castling and promotion '=' intact
+        std::string cleanTok;
+        for (size_t i = 0; i < tok.size(); ++i) {
+            if (tok[i] == '!' || tok[i] == '?' ) continue;
+            if (tok[i] == '$') break; // skip NAG and everything after in this token
+            // keep '+' and '#' because convertAlgebraicToCoordinate strips them
+            if (tok[i] == '+' || tok[i] == '#') continue; // they are not needed
+            cleanTok.push_back(tok[i]);
+        }
+
+        if (cleanTok == "1-0" || cleanTok == "0-1" || cleanTok == "1/2-1/2" || cleanTok == "*") {
+            resultToken = cleanTok;
+            break; // end of movetext
+        }
+
+        // Some tokens may include trailing periods due to bad splits; remove trailing '.'
+        while (!cleanTok.empty() && cleanTok.back() == '.') cleanTok.pop_back();
+        if (cleanTok.empty()) continue;
+
+        moves.push_back(cleanTok);
+    }
+
+    // Replay moves
+    for (const auto &m : moves) {
+        // Use makeMove which expects SAN or coordinate; it handles both
+        if (!makeMove(m)) {
+            std::cout << "Failed to apply move from PGN: " << m << "\n";
+            return false;
+        }
+    }
+
+    // Apply result if present
+    if (resultToken == "1-0") status = GameStatus::WHITE_WINS;
+    else if (resultToken == "0-1") status = GameStatus::BLACK_WINS;
+    else if (resultToken == "1/2-1/2") status = GameStatus::DRAW;
+
+    return true;
 }
 
 bool ChessGame::saveToPGN(const std::string& filename) const {
-    std::cout << "PGN saving not implemented yet.\n";
-    return false;
+    std::ofstream out(filename);
+    if (!out) {
+        std::cout << "Failed to open file for PGN saving: " << filename << "\n";
+        return false;
+    }
+
+    // Write header tags
+    out << "[Event \"Casual Game\"]\n";
+    out << "[Site \"Local\"]\n";
+
+    // Date in YYYY.MM.DD
+    std::time_t t = std::time(nullptr);
+    std::tm tm = *std::localtime(&t);
+    out << "[Date \"" << std::setfill('0') << (tm.tm_year + 1900) << "."
+        << std::setw(2) << (tm.tm_mon + 1) << "." << std::setw(2) << tm.tm_mday << "\"]\n";
+
+    out << "[Round \"1\"]\n";
+    out << "[White \"White\"]\n";
+    out << "[Black \"Black\"]\n";
+
+    std::string resultStr = "*";
+    if (status == GameStatus::WHITE_WINS) resultStr = "1-0";
+    else if (status == GameStatus::BLACK_WINS) resultStr = "0-1";
+    else if (status == GameStatus::DRAW) resultStr = "1/2-1/2";
+
+    out << "[Result \"" << resultStr << "\"]\n\n";
+
+    // Write moves from moveHistory in coordinate notation grouped by move numbers
+    // moveHistory contains coordinate moves (e.g., e2e4 or e7e8q)
+    for (size_t i = 0; i < moveHistory.size(); ++i) {
+        if (i % 2 == 0) {
+            out << (i/2 + 1) << ". ";
+        }
+        out << moveHistory[i];
+        if (i + 1 < moveHistory.size()) out << " ";
+        if (i % 2 == 1) out << "\n";
+    }
+
+    if (moveHistory.size() % 2 == 1) out << "\n";
+
+    out << resultStr << "\n";
+    out.close();
+    return true;
+}
+
+// ---- Validation Methods ----
+
+bool ChessGame::isMoveLegal(const std::string& move) const {
+    return MoveValidator::isLegalMove(board, move, whiteTurn,
+                                      whiteKingsideCastle, whiteQueensideCastle,
+                                      blackKingsideCastle, blackQueensideCastle,
+                                      enPassantSquare);
+}
+
+bool ChessGame::isSquareUnderAttack(int row, int col, bool byWhite) const {
+    return MoveValidator::isSquareUnderAttack(board, row, col, byWhite);
+}
+
+bool ChessGame::isInCheck(bool isWhite) const {
+    return MoveValidator::isKingInCheckOnBoard(board, isWhite);
+}
+
+bool ChessGame::isCheckmate(bool isWhite) const {
+    // If not in check, can't be checkmate
+    if (!isInCheck(isWhite)) {
+        return false;
+    }
+    
+    // If in check and no legal moves, it's checkmate
+    // Temporarily pretend it's the checked side's turn
+    std::vector<std::string> moves = MoveValidator::getAllLegalMoves(
+        board, isWhite,
+        whiteKingsideCastle, whiteQueensideCastle,
+        blackKingsideCastle, blackQueensideCastle,
+        enPassantSquare
+    );
+    
+    return moves.empty();
+}
+
+bool ChessGame::isStalemate() const {
+    // If in check, not stalemate
+    if (isInCheck(whiteTurn)) {
+        return false;
+    }
+    
+    // If no legal moves and not in check, it's stalemate
+    std::vector<std::string> moves = getAllLegalMoves();
+    return moves.empty();
+}
+
+std::vector<std::string> ChessGame::getAllLegalMoves() const {
+    return MoveValidator::getAllLegalMoves(
+        board, whiteTurn,
+        whiteKingsideCastle, whiteQueensideCastle,
+        blackKingsideCastle, blackQueensideCastle,
+        enPassantSquare
+    );
+}
+
+// ---- Bot Integration ----
+
+void ChessGame::enableBot(bool forBlack, int difficulty) {
+    botEnabled = true;
+    botPlaysBlack = forBlack;
+    bot = std::make_unique<ChessBot>(difficulty);
+    std::cout << "Bot enabled (playing " << (forBlack ? "Black" : "White") 
+              << ", difficulty " << difficulty << ")\n";
+}
+
+void ChessGame::disableBot() {
+    botEnabled = false;
+    bot.reset();
+    std::cout << "Bot disabled.\n";
+}
+
+std::string ChessGame::getBotMove() {
+    if (!bot) {
+        return "";
+    }
+    
+    return bot->getBestMove(board, whiteTurn,
+                           whiteKingsideCastle, whiteQueensideCastle,
+                           blackKingsideCastle, blackQueensideCastle,
+                           enPassantSquare);
+}
+
+void ChessGame::makeBotMoveIfNeeded() {
+    if (!botEnabled || !bot) {
+        return;
+    }
+    
+    // Check if it's the bot's turn
+    bool isBotTurn = (botPlaysBlack && !whiteTurn) || (!botPlaysBlack && whiteTurn);
+    
+    if (!isBotTurn) {
+        return;
+    }
+    
+    std::string move = getBotMove();
+    
+    if (move.empty()) {
+        // No legal moves - game should be over
+        return;
+    }
+    
+    std::cout << "Bot plays: " << move << "\n";
+    executeMoveFromCoordinates(move);
+    
+    // Check for checkmate/stalemate after bot move
+    if (isCheckmate(whiteTurn)) {
+        status = whiteTurn ? GameStatus::BLACK_WINS : GameStatus::WHITE_WINS;
+        std::cout << "Checkmate! " << getStatusString() << "\n";
+    } else if (isStalemate()) {
+        status = GameStatus::DRAW;
+        std::cout << "Stalemate! Game is a draw.\n";
+    } else if (isInCheck(whiteTurn)) {
+        std::cout << "Check!\n";
+    }
 }
